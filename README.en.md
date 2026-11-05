@@ -79,6 +79,10 @@ codex plugin marketplace add cabbage2000-lab/paper-tutor-skills
 codex plugin add paper-tutor@paper-tutor-marketplace
 ```
 
+### WorkBuddy Open Platform uploads
+
+Developers can run `python3 scripts/package_workbuddy_expert.py` to generate one Paper Tutor expert ZIP containing five skills and one complete shared resource tree. Upload it through the platform's **Expert** entry. See the [publishing guide](docs/workbuddy-publishing.md) (Chinese). Building the file does not upload, submit, or publish it.
+
 ### Example requests
 
 - `/paper-research Import this bibliography and compare it with my draft citations`.

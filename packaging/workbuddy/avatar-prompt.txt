@@ -1,0 +1,4 @@
+Generated using the built-in imagegen tool on 2026-11-05.
+Final asset: avatars/expert.png (512x512 PNG, downscaled with macOS sips).
+
+Create one original square professional illustrated avatar for an AI academic research tutor named Paper Tutor. Use case: stylized-concept. Asset type: WorkBuddy expert marketplace avatar, clear at 64px, final display 512x512. Subject: a friendly anthropomorphic folded-paper owl scholar with subtle round glasses, holding one open research notebook; compact dignified silhouette, mature and approachable, not childish. Clean editorial illustration, white and pale sage background, ink-charcoal outlines, restrained leaf-green accent, soft flat shading, balanced centered bust, generous crop-safe margin. No text, no letters, no logo, no watermark, no university insignia, no human likeness, no decorative UI. Opaque background. Output a square image suitable for downscaling to 512x512.

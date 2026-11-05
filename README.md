@@ -88,6 +88,10 @@ codex plugin marketplace add cabbage2000-lab/paper-tutor-skills
 codex plugin add paper-tutor@paper-tutor-marketplace
 ```
 
+### WorkBuddy 开放平台上传
+
+开发者运行 `python3 scripts/package_workbuddy_expert.py`，生成一个「学术研究辅导」专家 ZIP，内置五个技能和一份完整共享资源，上传到开放平台的**专家**入口。附件与验证方式见 [WorkBuddy 发布说明](docs/workbuddy-publishing.md)；生成文件不代表平台已审核或上线。
+
 ### 常见任务
 
 - 文献：“/paper-research 整理这份知网导出题录”；“/paper-research 帮我筛选这批综述文献”。

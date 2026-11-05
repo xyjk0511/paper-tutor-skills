@@ -1,0 +1,36 @@
+{
+  "name": "paper-tutor",
+  "description": "Guides researchers through literature work, writing, manuscript checks, and submission preparation while preserving human decisions and truthful records.",
+  "author": {
+    "name": "cabbage2000-lab",
+    "email": "wjlei6339@gmail.com"
+  },
+  "agents": ["./agents/paper-tutor.md"],
+  "expertType": "agent",
+  "agentName": "paper-tutor",
+  "displayName": {
+    "zh": "学术研究辅导",
+    "en": "Paper Tutor"
+  },
+  "profession": {
+    "zh": "学术研究与论文辅导",
+    "en": "Academic Research and Writing Tutor"
+  },
+  "displayDescription": {
+    "zh": "面向研究生与科研工作者，提供文献检索核验、写作图表辅导、修订与投稿准备，保留研究判断和真实留痕。",
+    "en": "Helps graduate students and researchers search and verify literature, work on manuscripts and figures, prepare revisions, and organize submissions. Research decisions stay with the user and assistance is recorded truthfully."
+  },
+  "avatar": "avatars/expert.png",
+  "categoryId": "15-Education",
+  "plugin": "paper-tutor",
+  "tags": [
+    {"zh": "学术研究", "en": "Academic Research"},
+    {"zh": "文献核验", "en": "Citation Verification"},
+    {"zh": "论文辅导", "en": "Research Writing"}
+  ],
+  "quickPrompts": [
+    {"zh": "根据我的研究阶段和现有材料，帮我确定下一步并整理科研工作目录", "en": "Help me identify the next step and organize my research workspace based on my current stage and materials"},
+    {"zh": "核验这份稿件的参考文献是否真实存在，并明确列出无法核验的条目", "en": "Verify whether my manuscript references exist and clearly identify any entries that cannot be verified"},
+    {"zh": "根据我的研究笔记整理引言大纲，保留由我决定的论点和待补证据", "en": "Organize an introduction outline from my research notes, preserving my arguments and flagging missing evidence"}
+  ]
+}

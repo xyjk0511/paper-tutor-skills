@@ -8,6 +8,9 @@ sync_skills.py
 __pycache__/
 *.pyc
 
+# 可重建的平台发布包
+/dist/
+
 /.claude/
 .superpowers/
 .playwright-mcp/

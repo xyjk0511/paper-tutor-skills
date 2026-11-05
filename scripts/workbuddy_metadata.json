@@ -1,0 +1,37 @@
+{
+  "paper-help": {
+    "display_name_en": "Paper Tutor · Getting Started",
+    "description_zh": "面向研究生与科研工作者，帮助创建科研目录、了解可用流程、梳理研究进度和排查运行环境；交付目录方案、进度概览或环境检查结果。",
+    "description_en": "Helps researchers set up a research workspace, navigate available workflows, review progress, and diagnose their local environment.",
+    "examples_zh": ["帮我建一个科研工作目录", "根据项目记录梳理研究进度", "检查文献核验和论文导出需要的运行环境"],
+    "examples_en": ["Help me set up a research workspace", "Summarize progress from my project records", "Check my environment for citation verification and document export"]
+  },
+  "paper-research": {
+    "display_name_en": "Paper Tutor · Research and Literature",
+    "description_zh": "面向研究生与科研工作者，辅导选题澄清、文献检索与题录导入、综述筛选、文献追踪、方法讨论和开题材料整理；研究方向与方法由用户决定。",
+    "description_en": "Supports research-question clarification, literature search and import, review screening, literature tracking, method discussion, and proposal preparation. Researchers make the decisions.",
+    "examples_zh": ["帮我检索研究问题相关的近三年文献", "整理这份知网导出的题录", "根据我制定的纳排标准整理文献筛选台账"],
+    "examples_en": ["Find recent literature related to my research question", "Organize these exported bibliographic records", "Prepare a screening log using my inclusion and exclusion criteria"]
+  },
+  "paper-write": {
+    "display_name_en": "Paper Tutor · Writing and Figures",
+    "description_zh": "面向已有研究材料的研究者，辅导论文大纲、分段共写、摘要提炼、语言风格和图表设计，生成可检查的绘图代码；不编造数据、研究想法或原创结论。",
+    "description_en": "Helps researchers turn their existing materials into outlines, draft sections, abstracts, style revisions, and figure plans or plotting code. Does not invent data or original conclusions.",
+    "examples_zh": ["根据这些研究笔记整理引言大纲", "从我提供的正文提炼摘要", "根据这份真实数据生成 matplotlib 绘图代码，由我运行"],
+    "examples_en": ["Organize an introduction outline from my research notes", "Draft an abstract from the manuscript I provide", "Generate matplotlib code from my data for me to run"]
+  },
+  "paper-check": {
+    "display_name_en": "Paper Tutor · Checking and Revision",
+    "description_zh": "面向已有稿件的研究者，核验引用是否真实存在、检查参考文献格式与论证结论、开展模拟评审并整理修订回复；核验失败明确标注，采纳由用户决定。",
+    "description_en": "Verifies citation existence, checks reference formatting and argument consistency, supports mock review, and drafts revision responses. Verification failures remain explicit; researchers decide what to adopt.",
+    "examples_zh": ["核验这份稿件的参考文献是否真实存在", "只检查参考文献格式，不做在线核验", "根据审稿意见和我的修改记录整理逐点回复草案"],
+    "examples_en": ["Verify whether the references in my manuscript exist", "Check reference formatting without online verification", "Organize a response draft from reviewer comments and my revision notes"]
+  },
+  "paper-submit": {
+    "display_name_en": "Paper Tutor · Submission Preparation and Export",
+    "description_zh": "面向准备投稿的研究者，对照期刊要求整理投稿材料、依据真实使用记录汇编 AI 披露，并将已有稿件导出为 Word、LaTeX 或 PDF；不代选刊或实际投稿。",
+    "description_en": "Helps researchers prepare submission materials, compile AI-use disclosures from actual records, and export existing manuscripts to Word, LaTeX, or PDF. Does not select journals or submit manuscripts.",
+    "examples_zh": ["对照这份期刊指南整理投稿材料清单", "根据项目留痕生成 AI 使用披露草案", "把已有稿件导出为 Word，先检查转换环境"],
+    "examples_en": ["Prepare a submission checklist using these journal guidelines", "Draft an AI-use disclosure from my project records", "Check the conversion environment and export my manuscript to Word"]
+  }
+}
