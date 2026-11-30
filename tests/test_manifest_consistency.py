@@ -1,6 +1,7 @@
 """Public discovery, complete capability routing, compatibility, and docs guards."""
 from pathlib import Path
 import re
+import runpy
 import sys
 
 import pytest
@@ -69,6 +70,28 @@ def test_internal_workflow_exists_and_retains_status(flow):
 def test_all_package_directories_are_registered():
     directories = {p.name for p in SKILLS.iterdir() if p.is_dir() and not p.name.startswith('.')}
     assert directories == PUBLIC_NAMES | {c['name'] for c in WORKFLOWS if not c.get('builtin_in')} | {'_shared'}
+
+
+def test_paper_help_intents_link_to_their_own_workflows():
+    text = (SKILLS / 'paper-help/SKILL.md').read_text()
+    links = dict(re.findall(r'^\| ([^|]+?) \| \[[^]]+\]\(\.\./([^)]+)\) \|$', text, re.M))
+    assert links == {label: BY_ID[name]['workflow'] for label, name in (
+        ('建项目', 'paper-init'),
+        ('导航与进度', 'paper-help'),
+        ('环境体检', 'paper-doctor'),
+    )}
+
+
+def test_template_check_respects_each_workflow_contract():
+    checker = runpy.run_path(str(SKILLS / '_shared/scripts/check_templates.py'))
+    assert checker['main']() == 0
+    check_basic = checker['check_basic']
+    figure = (SKILLS / 'paper-figure/references/报告样式模板.html').read_text()
+    with_cdn = figure + '<script src="https://example.com/template.js"></script>'
+    assert not check_basic('paper-figure', with_cdn, True)['单文件离线']
+    screen = (SKILLS / 'paper-screen/references/报告样式模板.html').read_text()
+    assert not check_basic('paper-screen', screen.replace('.t1 {', '.bad {'),
+                           False)['四层语义样式']
 
 
 def test_user_facing_skill_instructions_only_invoke_public_commands():

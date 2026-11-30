@@ -15,7 +15,7 @@
   4. 有 hit 带 retraction      → RETRACTED（撤稿优先于存在性）
   5. 有 hit                    → 字段比对 → VERIFIED / METADATA_MISMATCH
   6. 全源 miss + error         → UNVERIFIED（查不成，区分 miss ≠ error）
-  7. 全源 miss + 注册机构源 miss → NOT_FOUND（注册机构自证不存在，覆盖编造 DOI 号码）
+  7. Crossref 作为注册机构查询完整 DOI 后明确 miss → NOT_FOUND
   8. 其余 miss                  → PENDING_MANUAL（不轻易 NOT_FOUND，防误伤）
 """
 from __future__ import annotations
@@ -85,7 +85,7 @@ def judge(parsed, evidence: Evidence,
     rid = parsed.id
 
     # 0. 人工回填优先（核对劳动沉淀，spec §7.2）
-    if manual_result and manual_result.get("verified"):
+    if manual_result and manual_result.get("verified") is True:
         at = manual_result.get("checked_at", "")
         return StatusRecord(rid, "VERIFIED", [],
                             f"人工核对确认存在{(' @ ' + at) if at else ''}",
@@ -157,7 +157,10 @@ def judge(parsed, evidence: Evidence,
                             "网络恢复后重跑（断点续验会跳过已完成条目）")
 
     # 7. 注册机构自证不存在 → NOT_FOUND（覆盖编造 DOI 号码，spec §4.2 条件3b/3c）
-    if parsed.doi and evidence.doi_ra in ("Crossref", "DataCite"):
+    if parsed.doi and evidence.doi_ra == "Crossref" and any(
+        q.source == "crossref" and q.query_kind == "doi" and q.outcome == "miss"
+        for q in evidence.queries
+    ):
         return StatusRecord(rid, "NOT_FOUND", [],
                             f"DOI 注册机构 {evidence.doi_ra} 及各开放源均查无此文——疑似不存在的引用",
                             "其他可能：DOI 号码抄写错误 / 收录延迟；复核：doi.org 手查")

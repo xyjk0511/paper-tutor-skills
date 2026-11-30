@@ -6,6 +6,8 @@ No network or third-party dependencies. Unrelated skills are never removed.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import re
 import shutil
 import tempfile
@@ -15,25 +17,45 @@ from validate_commands import validate
 
 SOURCE = Path(__file__).resolve().parents[1] / "skills"
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store", ".pytest_cache")
+# SHA-256 of ownership files from v0.1.0–v0.1.8, the pre-consolidation snapshot,
+# and the v0.2.0 shared directory. This keeps upgrades usable without Git.
+LEGACY = Path(__file__).with_name("legacy_install_fingerprints.json")
+OWNER_FILE = ".paper-tutor-owner"
+OWNER = "cabbage2000-lab/paper-tutor-skills\n"
 
 
-def owned(path: Path) -> bool:
+def _matches_release(path: Path, key: str, fingerprints: dict) -> bool:
+    if path.is_symlink() or not path.is_file():
+        return False
+    content = path.read_bytes().replace(b"\r\n", b"\n")
+    return hashlib.sha256(content).hexdigest() in fingerprints.get(key, ())
+
+
+def owned(path: Path, fingerprints: dict) -> bool:
     if path.is_symlink() or not path.is_dir():
         return False
     if path.name == "_shared":
-        return all((path / name).exists() for name in ("VERSION", "commands.yaml", "paper_shared"))
+        marker = path / OWNER_FILE
+        if marker.is_file() and not marker.is_symlink() and marker.read_text(encoding="utf-8") == OWNER:
+            return True
+        return all(_matches_release(path / name, f"_shared/{name}", fingerprints)
+                   for name in ("README.md", "commands.yaml"))
     skill = path / "SKILL.md"
     if skill.is_file() and not skill.is_symlink():
-        text = skill.read_text(encoding="utf-8")
+        if _matches_release(skill, f"{path.name}/SKILL.md", fingerprints):
+            return True
+        text = skill.read_text(encoding="utf-8").split("---\n", 2)
+        if len(text) != 3 or text[0]:
+            return False
         return bool(
-            re.search(rf"^name: {re.escape(path.name)}$", text, re.M)
-            and re.search(r"^displayName: 学术辅导", text, re.M)
-            and re.search(r"^summary: .*学术辅导套件", text, re.M)
+            re.search(rf"^name: {re.escape(path.name)}$", text[1], re.M)
+            and re.search(r"^displayName: 学术辅导", text[1], re.M)
+            and re.search(r"^summary: .*学术辅导套件", text[1], re.M)
         )
     workflow = path / "WORKFLOW.md"
     if workflow.is_file() and not workflow.is_symlink():
         text = workflow.read_text(encoding="utf-8")
-        return f"内部流程 `{path.name}`" in text
+        return text.startswith(f"> 内部流程 `{path.name}`，")
     return False
 
 
@@ -52,12 +74,13 @@ def install(target: Path, *, source: Path = SOURCE, dry_run: bool = False) -> Pa
     if errors:
         raise ValueError("Invalid source bundle: " + "; ".join(errors))
     packages = sorted(p for p in source.iterdir() if p.is_dir() and not p.name.startswith("."))
+    fingerprints = json.loads(LEGACY.read_text(encoding="utf-8"))
     # Preflight every collision before creating a directory or moving an old package.
     existing = []
     for package in packages:
         dest = target / package.name
         if dest.exists() or dest.is_symlink():
-            if not owned(dest):
+            if not owned(dest, fingerprints):
                 raise ValueError(f"Unrecognized or symlinked package, left untouched: {dest}")
             existing.append(dest)
     print(f"Target: {target}\nPublic entries: 5; package directories: {len(packages)}")
@@ -70,6 +93,7 @@ def install(target: Path, *, source: Path = SOURCE, dry_run: bool = False) -> Pa
         staging = Path(temporary)
         for package in packages:
             shutil.copytree(package, staging / package.name, ignore=IGNORE)
+        (staging / "_shared" / OWNER_FILE).write_text(OWNER, encoding="utf-8")
         staged_errors = validate(staging)
         if staged_errors:
             raise ValueError("Invalid staged bundle: " + "; ".join(staged_errors))

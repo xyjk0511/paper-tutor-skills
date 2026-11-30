@@ -61,6 +61,8 @@ python3 scripts/install_skills.py --target ~/.codex/skills
 | Codex | `~/.codex/skills/` | `.codex/skills/` |
 | WorkBuddy | `~/.workbuddy/skills/` | `.codebuddy/skills/` |
 
+Project paths in this table are relative to the **research project root**. From the temporary clone, pass the full path to your project's skills directory. For Codex, run `python3 scripts/install_skills.py --target "/absolute/path/to/research-project/.codex/skills" --dry-run`. Check the printed `Target`, then rerun without `--dry-run`.
+
 Install the entire bundle, including internal workflow directories and `_shared`. Only 5 paper-* directories contain `SKILL.md`; the remaining directories provide dependencies. The installer checks ownership before writing, moves replaced package directories into `.paper-tutor-backups/` beside the target skills directory, and preserves unrelated skills. Conflicting directories cause an error before mutation. The backup path is printed.
 
 Do not upgrade by merging folders: obsolete `SKILL.md` files would survive and keep the old menu entries visible. Restart the session after upgrading. Old shortcuts are no longer registered; use a new entry point with a natural-language request. Research files and `.paper/` records require no migration.

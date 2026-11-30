@@ -11,7 +11,7 @@ import struct
 import subprocess
 import zipfile
 
-from package_workbuddy import METADATA, ROOT, adapt_links, split_skill, tracked_resources
+from package_workbuddy import METADATA, ROOT, adapt_links, skill_metadata, split_skill, tracked_resources
 from validate_commands import registry_names, validate
 
 SOURCE = ROOT / "packaging/workbuddy"
@@ -100,12 +100,8 @@ def build(output: Path, root: Path = ROOT, source: Path = SOURCE) -> dict:
             text = content.decode("utf-8")
             if path.name == "SKILL.md":
                 original, body = split_skill(text)
-                name = original["name"]
-                if name != path.parent.name or original["version"] != version:
-                    raise ValueError(f"Skill identity/version mismatch: {relative}")
-                metadata = {"name": name, "description": original["description"],
-                            "display_name": original["displayName"], **catalog[name],
-                            "version": version, "author": plugin["author"]["name"]}
+                metadata = skill_metadata(original, path.parent.name, catalog, version,
+                                          plugin["author"]["name"])
                 header = "\n".join(f"{key}: " + (value if key == "name" else json.dumps(value, ensure_ascii=False))
                                    for key, value in metadata.items())
                 text = f"---\n{header}\n---\n\n{body}"

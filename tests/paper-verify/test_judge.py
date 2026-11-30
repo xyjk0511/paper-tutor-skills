@@ -79,6 +79,13 @@ class TestJudgeSixStates(unittest.TestCase):
         self.assertEqual(rec.status, "NOT_FOUND")
         self.assertIn("疑似不存在", rec.evidence_summary)
 
+    def test_secondary_miss_does_not_prove_absence(self):
+        p = _parsed(doi="10.5281/zenodo.12345")
+        for ra in ("DataCite", "Crossref"):
+            with self.subTest(ra=ra):
+                e = _ev(doi_ra=ra, queries=[_q("openalex", "miss")], doi=p.doi)
+                self.assertEqual(judge.judge(p, e).status, "PENDING_MANUAL")
+
     # 4. 撤稿
     def test_retracted(self):
         p = _parsed(doi="10.1/a")

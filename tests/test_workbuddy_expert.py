@@ -16,6 +16,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 try:
+    import package_workbuddy as standalone
     import package_workbuddy_expert as packager
 finally:
     sys.path.pop(0)
@@ -34,6 +35,23 @@ def expert(tmp_path_factory):
         files = {p.split("/", 1)[1]: zf.read(p) for p in names}
         zf.extractall(directory / "installed")
     return directory, manifest, files
+
+
+@pytest.mark.parametrize("blank", [None, " "])
+def test_both_builders_reject_incomplete_skill_metadata(tmp_path, monkeypatch, blank):
+    catalog = json.loads(packager.METADATA.read_text(encoding="utf-8"))
+    if blank is None:
+        del catalog["paper-check"]["description_en"]
+    else:
+        catalog["paper-check"]["description_en"] = blank
+    path = tmp_path / "catalog.json"
+    path.write_text(json.dumps(catalog), encoding="utf-8")
+    for builder in (standalone, packager):
+        monkeypatch.setattr(builder, "METADATA", path)
+        output = tmp_path / builder.__name__
+        with pytest.raises(ValueError, match=r"paper-check\.description_en"):
+            builder.build(output)
+        assert not output.exists()
 
 
 def test_expert_contract_and_resource_integrity(expert):

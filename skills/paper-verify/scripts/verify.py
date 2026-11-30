@@ -19,14 +19,19 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import sys
 import time
+from collections import Counter, defaultdict
+from contextlib import contextmanager
 from datetime import datetime, timezone
+from uuid import uuid4
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "_shared"))
 from paper_shared.datasources import fetch_batch  # noqa: E402
-from paper_shared.datasources.models import Evidence, Ref  # noqa: E402
+from paper_shared.datasources.batch import state_fingerprint  # noqa: E402
+from paper_shared.datasources.models import Evidence, Ref, normalize_doi  # noqa: E402
 from paper_shared.datasources.registry import Registry  # noqa: E402
 
 import format_check  # noqa: E402
@@ -62,10 +67,81 @@ def _load_input(args) -> list:
     return parse_refs.parse_text(text)
 
 
-def _load_manual(path: str) -> dict:
+def _reference_identity(parsed):
+    if parsed.get("parse_status") != "ok" or not (parsed.get("doi") or parsed.get("title")):
+        return None
+    # Ignore the row ID and display numbering, while checking the citation's parsed content.
+    return (normalize_doi(parsed.get("doi") or ""), parsed.get("title"),
+            tuple(parsed.get("authors") or []), parsed.get("year"),
+            parsed.get("venue"), parsed.get("type"))
+
+
+def _load_manual(path: str, refs: list) -> dict:
     data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
-    return {it["ref_id"]: it.get("manual_result")
-            for it in data.get("items", []) if it.get("manual_result")}
+    current = [(ref.id, _reference_identity(ref.to_dict())) for ref in refs]
+    current_counts = Counter(identity for _, identity in current)
+    previous = defaultdict(list)
+    pending = 0
+    for item in data.get("items", []):
+        identity = _reference_identity(item.get("parsed") or {})
+        result = item.get("manual_result")
+        previous[identity].append(result)
+        pending += bool(result)
+    matched = {}
+    for rid, identity in current:
+        if identity and current_counts[identity] == 1 and len(previous.get(identity, ())) == 1:
+            result = previous[identity][0]
+            if isinstance(result, dict) and result:
+                matched[rid] = result
+    if pending > len(matched):
+        sys.stderr.write(f"有 {pending - len(matched)} 条人工回填无法唯一匹配当前引用，请重新核对。\n")
+    return matched
+
+
+def _adopt_old_checkpoint(out_dir, state_path, refs):
+    """Recover minute-named checkpoints written by earlier versions."""
+    if state_path.exists():
+        return
+    fingerprint = state_fingerprint(refs)
+    inputs = {ref.id: ref.to_dict() for ref in refs}
+    for path in sorted(out_dir.glob("verify-????????-????.progress.json"), reverse=True):
+        try:
+            state = json.loads(path.read_text(encoding="utf-8"))
+            if state.get("fingerprint") != fingerprint:
+                continue
+            done = state["done"]
+            evidences = state["evidences"]
+            if (not done or set(evidences) != set(done)
+                    or any(evidences[rid]["input"] != inputs[rid] for rid in done)):
+                continue
+        except (OSError, UnicodeError, ValueError, TypeError, KeyError, AttributeError):
+            continue
+        path.replace(state_path)
+        break
+
+
+@contextmanager
+def _checkpoint(out_dir, refs, *, fresh):
+    key = hashlib.sha256(json.dumps([fresh, [ref.to_dict() for ref in refs]],
+                                   sort_keys=True).encode()).hexdigest()
+    directory = out_dir / ".verify-progress"
+    directory.mkdir(parents=True, exist_ok=True)
+    state_path = directory / f"{key}.json"
+    # The OS releases the lock even after an abrupt interruption. Keep its path stable.
+    with (directory / f"{key}.lock").open("a+b") as lock:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise BlockingIOError("无法锁定核验进度。若相同输入正在核验，请等待该任务结束后重试。") from exc
+        if not fresh:
+            _adopt_old_checkpoint(out_dir, state_path, refs)
+        yield state_path
 
 
 def _resolve_out_dir(out_dir) -> pathlib.Path:
@@ -112,25 +188,33 @@ def run(args, fetch=None) -> int:
         sys.stderr.write("未解析出任何引用——请检查输入，或改用 --doi / --title 单条核验\n")
         return 2
     fetcher = fetch or fetch_batch
-    manual_map = _load_manual(args.apply_manual) if args.apply_manual else {}
+    manual_map = _load_manual(args.apply_manual, refs) if args.apply_manual else {}
     out_dir = _resolve_out_dir(args.out_dir)
-    ts = datetime.now().strftime("%Y%m%d-%H%M")
-    run_id = f"verify-{ts}"
-    state_path = out_dir / f"{run_id}.progress.json"
-    json_path = out_dir / f"{run_id}.json"
-    md_path = out_dir / f"{run_id}.md"
-    html_path = out_dir / f"{run_id}.html"
-
     shared_refs = [Ref(**r.to_ref_dict()) for r in refs]
-
-    out_dir.mkdir(parents=True, exist_ok=True)   # state_path 落此目录、续验期间会写，须先建
 
     def progress(msg):
         sys.stderr.write(msg + "\n")
 
     t0 = time.time()
-    batch = fetcher(shared_refs, state_path=state_path, progress=progress, fresh=args.no_cache)
-    elapsed = time.time() - t0
+    try:
+        with _checkpoint(out_dir, shared_refs, fresh=args.no_cache) as state_path:
+            batch = fetcher(shared_refs, state_path=state_path, progress=progress, fresh=args.no_cache)
+            summary = _write_report(out_dir, refs, batch, manual_map, args, time.time() - t0)
+            state_path.unlink(missing_ok=True)
+    except BlockingIOError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return 2
+    json.dump(summary, sys.stdout, ensure_ascii=False, indent=2)
+    sys.stdout.write("\n")
+    return 0
+
+
+def _write_report(out_dir, refs, batch, manual_map, args, elapsed):
+    ts = datetime.now().strftime("%Y%m%d-%H%M")
+    run_id = f"verify-{ts}-{uuid4().hex}"
+    json_path = out_dir / f"{run_id}.json"
+    md_path = out_dir / f"{run_id}.md"
+    html_path = out_dir / f"{run_id}.html"
 
     items = []
     by_status = {}
@@ -159,23 +243,16 @@ def run(args, fetch=None) -> int:
          "network_status": batch.network_status, "sources_checked": _sources_checked()},
         items, stats)
 
-    out_dir.mkdir(parents=True, exist_ok=True)
     report.write_outputs(payload, json_path, md_path)
     if not args.no_html:
         report_html.write_html(payload, html_path)
-    try:
-        state_path.unlink()      # 断点续验状态文件完成后清理
-    except OSError:
-        pass
 
     summary = {"run_id": run_id, "network_status": batch.network_status,
                "total": len(refs), "by_status": by_status,
                "report_md": str(md_path), "report_json": str(json_path)}
     if not args.no_html:
         summary["report_html"] = str(html_path)   # 人读主产物，宿主优先指向它
-    json.dump(summary, sys.stdout, ensure_ascii=False, indent=2)
-    sys.stdout.write("\n")
-    return 0
+    return summary
 
 
 def main(argv=None) -> int:

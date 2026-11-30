@@ -2,8 +2,7 @@
 """
 check_templates.py — Paper-Tutor-Skills 报告模板结构校验
 ====================================================================
-扫描 skills/paper-*/references/报告样式模板.html + 样例.html，
-按设计稿 §7.2 的 9 项检查 PASS/FAIL。
+扫描 skills/paper-*/references/报告样式模板.html，按各流程的模板约定检查。
 
 用法：
     python skills/_shared/scripts/check_templates.py
@@ -23,23 +22,37 @@ SKILLS = ROOT / "skills"
 # 需要 ECharts 的 skill（设计稿 §4.2：目前仅 review）
 ECHARTS_SKILLS = {"paper-review"}
 
-# 13 个有报告模板的 skill
+# 每个报告模板沿用对应流程的外部依赖及示例约定。
+OFFLINE_SKILLS = {"paper-figure"}
+SAMPLE_OPTIONAL = {"paper-screen", "paper-style"}
 TEMPLATE_SKILLS = sorted(
     d.name for d in SKILLS.iterdir()
     if d.is_dir() and (d / "references" / "报告样式模板.html").exists()
 )
 
 
-def check_basic(template: str) -> dict:
-    """检查全 13 模板必备的 6 项（#1-#6）。"""
-    return {
-        "#1 Tailwind CDN":      "cdn.tailwindcss.com" in template,
-        "#2 typography 插件":    "plugins=typography" in template,
-        "#3 tailwind.config.js": "../../_shared/tailwind.config.js" in template,
-        "#4 设计底线 5 条":      bool(re.search(r"设计底线.*1\..*2\..*3\..*4\..*5\.", template, re.DOTALL)),
-        "#5 四层色 utility":     all(cls in template for cls in ["text-l1", "bg-l1-bg"]),
-        "#6 样例.html 存在":     True,  # 在 caller 里单独检查文件存在
+def check_basic(skill: str, template: str, sample_exists: bool) -> dict:
+    named_layers = all(re.search(rf"\.{name}\s*\{{", template)
+                       for name in ("tag-inline", "t1", "t2", "t3", "t4"))
+    checks = {
+        "设计底线 5 条": bool(re.search(r"设计底线.*1\..*2\..*3\..*4\..*5\.", template, re.DOTALL)),
+        "四层语义样式": named_layers or all(name in template for name in ("text-l1", "bg-l1-bg")),
     }
+    if skill in OFFLINE_SKILLS:
+        checks["单文件离线"] = (
+            bool(re.search(r"<style\b", template, re.IGNORECASE))
+            and not re.search(r"https?://|[=\"']\s*//|\bsrc\s*=|<link\b[^>]*\bhref\s*=|@import",
+                              template, re.IGNORECASE)
+        )
+    else:
+        checks.update({
+            "Tailwind CDN": "cdn.tailwindcss.com" in template,
+            "typography 插件": "plugins=typography" in template,
+            "tailwind.config.js": "../../_shared/tailwind.config.js" in template,
+        })
+    if skill not in SAMPLE_OPTIONAL:
+        checks["样例.html 存在"] = sample_exists
+    return checks
 
 
 def check_echarts(template: str) -> dict:
@@ -60,8 +73,7 @@ def main() -> int:
         sample_path = SKILLS / skill / "references" / "样例.html"
         template = tpl_path.read_text(encoding="utf-8")
 
-        results = check_basic(template)
-        results["#6 样例.html 存在"] = sample_path.exists()
+        results = check_basic(skill, template, sample_path.is_file())
 
         if skill in ECHARTS_SKILLS:
             results.update(check_echarts(template))

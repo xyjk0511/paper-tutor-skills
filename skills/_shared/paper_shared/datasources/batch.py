@@ -10,9 +10,8 @@ import hashlib
 import json
 import os
 import pathlib
-import queue
-import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -25,7 +24,7 @@ from .routing import CONSERVATIVE_SOURCES, RoutePlan, route
 from .transport import NotFoundError, Transport, TransportError
 
 
-def _fingerprint(refs: List[Ref]) -> str:
+def state_fingerprint(refs: List[Ref]) -> str:
     h = hashlib.sha256()
     for r in sorted(refs, key=lambda x: x.id):
         h.update(r.id.encode("utf-8"))
@@ -39,6 +38,15 @@ class _SourceTask:
     ref: Ref
     plan: RoutePlan
     source: str
+
+
+def _evidence(ref, plan, outcomes):
+    queries = [SourceQuery(source=source, query_kind="doi" if ref.doi else "title_match",
+                           outcome=outcome, error=error, from_cache=bool(hit and hit.from_cache))
+               for source, (hit, outcome, error) in outcomes.items()]
+    return Evidence(ref_id=ref.id, input=ref, doi_ra=plan.doi_ra,
+                    route_note=plan.route_note, queries=queries,
+                    hits=[hit for hit, _, _ in outcomes.values() if hit])
 
 
 class BatchEngine:
@@ -72,9 +80,21 @@ class BatchEngine:
             for src in plan.sources:
                 all_tasks.append(_SourceTask(ref=ref, plan=plan, source=src))
 
+        checkpointed = dict(evidences)
+
+        def save_completed(ref, plan, outcomes):
+            checkpointed[ref.id] = _evidence(ref, plan, outcomes)
+            done.add(ref.id)
+            self._save_state(refs, checkpointed, done)
+
+        if self.state_path is not None:
+            for ref in refs:
+                if ref.id in plans and not plans[ref.id].sources:
+                    save_completed(ref, plans[ref.id], {})
         clients = self._make_clients()
-        results, stats = self._dispatch(all_tasks, clients)
-        return self._assemble(refs, plans, results, stats, evidences, done)
+        callback = save_completed if self.state_path is not None else None
+        results, stats = self._dispatch(all_tasks, clients, on_completed=callback)
+        return self._assemble(refs, plans, results, stats, evidences)
 
     # ---- 注入测试钩子（test_batch 走这条路径）----
 
@@ -82,23 +102,17 @@ class BatchEngine:
         """测试专用：route 结果与查询结果由 engine._route_by_ref / _fake_query 注入。"""
         evidences, done = self._load_state(refs)
         plans: Dict[str, RoutePlan] = getattr(self, "_route_by_ref", {})
-        all_tasks: List[_SourceTask] = []
-        for ref in refs:
-            if ref.id in done:
-                continue
-            for src in plans.get(ref.id, RoutePlan(doi_ra=None, sources=[])).sources:
-                all_tasks.append(_SourceTask(ref=ref, plan=plans.get(ref.id), source=src))
         fake_query = getattr(self, "_fake_query", lambda ref, plan: {})
         results: Dict[str, Dict[str, Tuple[Any, str, Optional[str]]]] = {}
         for ref in refs:
             if ref.id in done:
                 continue
             results[ref.id] = fake_query(ref, plans.get(ref.id, RoutePlan(doi_ra=None)))
-            done.add(ref.id)
-            self._save_state(refs, evidences, done)
         stats = {"total_refs": len(refs), "cached_refs": len(evidences),
-                 "sources_queried": len({t.source for t in all_tasks})}
-        return self._assemble(refs, plans, results, stats, evidences, done)
+                 "sources_queried": len({source for outcomes in results.values() for source in outcomes})}
+        batch = self._assemble(refs, plans, results, stats, evidences)
+        self._save_state(refs, batch.evidences, set(batch.evidences))
+        return batch
 
     # ---- 内部组件 ----
 
@@ -106,45 +120,27 @@ class BatchEngine:
         return build_clients(self.registry, self.transport, self.cache, fresh=self.fresh)
 
     def _dispatch(self, tasks: List[_SourceTask],
-                  clients: Dict[str, SourceClient]
+                  clients: Dict[str, SourceClient], *, on_completed=None
                   ) -> Tuple[Dict[str, Dict[str, Tuple[Any, str, Optional[str]]]],
                              Dict[str, Any]]:
-        task_q: queue.Queue[Optional[_SourceTask]] = queue.Queue()
-        for t in tasks:
-            task_q.put(t)
-        for _ in range(self.num_workers):
-            task_q.put(None)
-
         results: Dict[str, Dict[str, Tuple[Any, str, Optional[str]]]] = {}
-        lock = threading.Lock()
         total = len(tasks)
-        completed = [0]
         start = time.monotonic()
-
-        def worker():
-            while True:
-                t = task_q.get()
-                if t is None:
-                    task_q.task_done()
-                    return
-                outcome = self._query_one(clients[t.source], t)
-                with lock:
-                    results.setdefault(t.ref.id, {})[t.source] = outcome
-                    completed[0] += 1
-                    done_now = completed[0]
-                    if total > 0 and done_now % 5 == 0:
-                        elapsed = max(time.monotonic() - start, 0.001)
-                        rate = done_now / elapsed
-                        remaining = (total - done_now) / rate
-                        self.progress(
-                            f"[{done_now}/{total}] 剩约 {remaining:.0f}s")
-                task_q.task_done()
-
-        threads = [threading.Thread(target=worker) for _ in range(self.num_workers)]
-        for th in threads:
-            th.start()
-        for th in threads:
-            th.join()
+        pool = ThreadPoolExecutor(max_workers=self.num_workers)
+        try:
+            futures = {pool.submit(self._query_one, clients[t.source], t): t for t in tasks}
+            for done_now, future in enumerate(as_completed(futures), 1):
+                task = futures[future]
+                outcomes = results.setdefault(task.ref.id, {})
+                outcomes[task.source] = future.result()
+                if on_completed and len(outcomes) == len(task.plan.sources):
+                    on_completed(task.ref, task.plan, outcomes)
+                if done_now % 5 == 0:
+                    elapsed = max(time.monotonic() - start, 0.001)
+                    remaining = (total - done_now) * elapsed / done_now
+                    self.progress(f"[{done_now}/{total}] 剩约 {remaining:.0f}s")
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
         stats = {"total_tasks": total, "elapsed_s": round(time.monotonic() - start, 2)}
         return results, stats
@@ -171,7 +167,7 @@ class BatchEngine:
     def _assemble(self, refs: List[Ref], plans: Dict[str, RoutePlan],
                   results: Dict[str, Dict[str, Tuple[Any, str, Optional[str]]]],
                   stats: Dict[str, Any],
-                  evidences: Dict[str, Evidence], done: set) -> BatchResult:
+                  evidences: Dict[str, Evidence]) -> BatchResult:
         all_errors: List[str] = []
         cache_hits = 0
         total_queries = 0
@@ -180,26 +176,15 @@ class BatchEngine:
             if ref.id in evidences:
                 continue
             plan = plans.get(ref.id, RoutePlan(doi_ra=None))
-            sq_list: List[SourceQuery] = []
-            hit_list: List[SourceHit] = []
-            for src, (hit, outcome, err) in (results.get(ref.id) or {}).items():
-                was_cached = hit.from_cache if hit else False
-                sq_list.append(SourceQuery(source=src, query_kind="doi" if ref.doi else "title_match",
-                                           outcome=outcome, error=err,
-                                           from_cache=was_cached))
-                source_call_counts[src] = source_call_counts.get(src, 0) + 1
+            evidence = _evidence(ref, plan, results.get(ref.id, {}))
+            evidences[ref.id] = evidence
+            for query in evidence.queries:
+                source_call_counts[query.source] = source_call_counts.get(query.source, 0) + 1
                 total_queries += 1
-                if was_cached:
+                if query.from_cache:
                     cache_hits += 1
-                if err:
-                    all_errors.append(err)
-                if hit:
-                    hit_list.append(hit)
-            ev = Evidence(ref_id=ref.id, input=ref, doi_ra=plan.doi_ra,
-                          route_note=plan.route_note, queries=sq_list, hits=hit_list)
-            evidences[ref.id] = ev
-            done.add(ref.id)
-            self._save_state(refs, evidences, done)
+                if query.error:
+                    all_errors.append(query.error)
 
         network = "ok"
         if all_errors:
@@ -220,7 +205,7 @@ class BatchEngine:
         """指纹只依赖 refs（一次 run 内不变），首次算后缓存——避免每条 ref 落盘时
         重算全量 sha256（否则 N 条 ref → O(N²) 哈希）。"""
         if self._fp is None:
-            self._fp = _fingerprint(refs)
+            self._fp = state_fingerprint(refs)
         return self._fp
 
     def _load_state(self, refs: List[Ref]) -> Tuple[Dict[str, Evidence], set]:
@@ -232,7 +217,10 @@ class BatchEngine:
             raise RuntimeError(
                 f"状态文件指纹不匹配：输入已变更，无法续跑（state={self.state_path}）")
         evidences = {k: Evidence.from_dict(v) for k, v in (data.get("evidences") or {}).items()}
-        return evidences, set(data.get("done") or [])
+        # Retry entries whose previous query failed instead of treating an error as a result.
+        evidences = {k: value for k, value in evidences.items()
+                     if not any(query.outcome == "error" for query in value.queries)}
+        return evidences, set(data.get("done") or []) & evidences.keys()
 
     def _save_state(self, refs: List[Ref], evidences: Dict[str, Evidence], done: set) -> None:
         if self.state_path is None:

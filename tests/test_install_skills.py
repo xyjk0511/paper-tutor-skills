@@ -93,6 +93,22 @@ def test_conflict_is_detected_before_any_changes(tmp_path):
     assert not (target.parent / '.paper-tutor-backups').exists()
 
 
+def test_shared_collision_with_generic_bundle_layout_is_left_untouched(tmp_path):
+    target = target_path(tmp_path)
+    shared = target / '_shared'
+    (shared / 'paper_shared').mkdir(parents=True)
+    (shared / 'VERSION').write_text('1.0.0')
+    (shared / 'commands.yaml').write_text('- name: reading-log')
+    module = shared / 'paper_shared/reading_log.py'
+    module.write_text('PREFIX = "my notes"')
+    with pytest.raises(ValueError, match='Unrecognized.*_shared'):
+        installer.install(target)
+    assert module.read_text() == 'PREFIX = "my notes"'
+    assert {path.name for path in target.iterdir()} == {'_shared'}
+    assert not (target.parent / '.paper-tutor-backups').exists()
+
+
+
 def test_copy_failure_does_not_touch_previous_install(tmp_path):
     target = target_path(tmp_path)
     previous = old_skill(target, 'paper-init')

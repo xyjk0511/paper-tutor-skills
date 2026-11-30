@@ -65,7 +65,7 @@ grep '计算机科学' "$P/CLAUDE.md"                             # 必须命中
 - [ ] 除 `.git/` 外恰好四个文件（README.md、.gitignore、project.paper.yaml、CLAUDE.md）——无任何 skill 产物文件、无 `.paper/`（红线）；
 - [ ] git 恰一条提交，提交信息为 `init: 科研工作目录（paper-init 创建）`；
 - [ ] README 无残留尖括号、日期为当天真实日期；
-- [ ] README 写入者列只含已发布命令——当前无任何已发布命令，应全为「（后续版本）」「你——AI 不……」「各 skill 会话」；「下一步」不引导用户使用未发布命令；
+- [ ] README 写入者列依据当前 [workflows.yaml](../../skills/_shared/workflows.yaml) 的 `dir` 与 `status`。例如 `topic/` 应列出已发布的 `/paper-research 选题`，开发中的文献支撑补齐保留为未发布。「下一步」只给一个符合当前阶段的已发布任务。
 - [ ] `.gitignore` 忽略 `literature/pdfs/`，且未忽略 `.paper/` 与 `data/` 与 `project.paper.yaml`；
 - [ ] `project.paper.yaml` 存在、无残留尖括号、`created_by: "paper-init"`、字段值与用户回答一致（用户身份研究生、学科计算机科学、阶段文献调研、引用格式 apa、语言 zh-first）；
 - [ ] `CLAUDE.md` 存在、无残留尖括号、派生自配置（含项目名与学科）；AGENTS.md 不存在。

@@ -5,6 +5,7 @@ import pathlib
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 from paper_shared.datasources.batch import BatchEngine
 from paper_shared.datasources.cache import Cache
@@ -132,6 +133,35 @@ class TestBatchEngine(unittest.TestCase):
         with self.assertRaises(RuntimeError) as ctx:
             engine._run_with_injected([Ref(id="x", doi="10.1/a")])
         self.assertIn("指纹", str(ctx.exception))
+
+    def test_checkpoint_is_saved_before_remaining_requests_finish(self):
+        state = pathlib.Path(self.tmp.name) / "interrupt.json"
+        engine = BatchEngine(self.registry, state_path=state,
+                             cache=Cache(pathlib.Path(self.tmp.name) / "c.db"))
+        refs = [Ref(id=rid, doi="10.1038/nature12373") for rid in ("r1", "r2")]
+        unblocked = threading.Event()
+        save = engine._save_state
+
+        def query(_, task):
+            if task.ref.id == "r2" and not unblocked.wait(timeout=5):
+                raise TimeoutError("r1 was not saved during dispatch")
+            return None, "miss", None
+
+        def interrupt(refs, evidences, done):
+            save(refs, evidences, done)
+            unblocked.set()
+            raise InterruptedError
+
+        with patch("paper_shared.datasources.batch.route", return_value=RoutePlan("Crossref", ["crossref"])):
+            with patch.object(engine, "_query_one", side_effect=query):
+                with patch.object(engine, "_save_state", side_effect=interrupt):
+                    with self.assertRaises(InterruptedError):
+                        engine.run(refs)
+                self.assertEqual(json.loads(state.read_text())["done"], ["r1"])
+            with patch.object(engine, "_query_one", side_effect=query) as remaining:
+                result = engine.run(refs)
+                self.assertEqual([call.args[1].ref.id for call in remaining.call_args_list], ["r2"])
+            self.assertEqual(set(result.evidences), {"r1", "r2"})
 
 
 if __name__ == "__main__":

@@ -39,7 +39,7 @@
    - 写测试：[tests/README.md](tests/README.md)。
 3. 提交信息用 `<类型>: <中文描述>` 风格（如 `feat: ...`、`fix: ...`、`docs: ...`）。
 4. 提交 PR，填写模板（含 clean-room 勾选项）。
-5. 每个 skill 发布前须通过发布门，其中"裸模型 vs 带 skill"并排对比的增量须写进对应 skill 的 README——增量讲不清不发布。
+5. 按 [发布门](CLAUDE.md#发布门三条全过才发布) 验收。可按需在 [评估目录](evals/README.md) 记录裸模型与带技能的对比。
 
 ## 链接纪律
 

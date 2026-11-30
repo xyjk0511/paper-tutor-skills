@@ -12,6 +12,8 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
+from datetime import datetime
+from unittest.mock import patch
 
 _REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_REPO / "skills" / "_shared"))
@@ -19,6 +21,7 @@ sys.path.insert(0, str(_REPO / "skills" / "paper-verify" / "scripts"))
 
 import verify  # noqa: E402
 from paper_shared.datasources.models import BatchResult, Evidence, Ref  # noqa: E402
+from paper_shared.datasources.batch import BatchEngine  # noqa: E402
 
 
 def _fake_fetch(evidences, network_status="ok"):
@@ -62,23 +65,94 @@ class TestVerifyEndToEnd(unittest.TestCase):
             self.assertEqual(summary["report_json"], str(jsons[0]))
 
     def test_manual_result_upgrades_to_verified(self):
-        # 旧报告 r2 的 manual_result 标 verified=True → 重跑升级为 VERIFIED
-        bib = '@article{b, title={中文研究}, doi={10.3969/x}}'
-        evidences = {"r1": Evidence(ref_id="r1", input=Ref(id="r1", doi="10.3969/x"),
-                                    doi_ra="ISTIC")}
+        first = '@article{a, title={中文研究甲}, doi={10.3969/x}}'
+        second = '@article{b, title={中文研究乙}, doi={10.3969/y}}'
         with tempfile.TemporaryDirectory() as d:
-            manual_path = pathlib.Path(d) / "old.json"
-            manual_path.write_text(json.dumps({
-                "items": [{"ref_id": "r1",
-                           "manual_result": {"verified": True, "checked_at": "2026-07-26"}}]
-            }), encoding="utf-8")
-            args = verify._parse_args(
-                ["--text", bib, "--out-dir", d, "--apply-manual", str(manual_path), "--no-format"])
-            with redirect_stdout(io.StringIO()):
-                rc = verify.run(args, fetch=_fake_fetch(evidences))
-            self.assertEqual(rc, 0)
-            data = json.loads(next(pathlib.Path(d).glob("verify-2*.json")).read_text(encoding="utf-8"))
-            self.assertEqual(data["items"][0]["status"], "VERIFIED")
+            fetch = _fake_fetch({})
+            manual_path = self._report(d, fetch, "--text", first + "\n" + second)["report_json"]
+            path = pathlib.Path(manual_path)
+            original = json.loads(path.read_text())
+            original["items"][0]["manual_result"] = {"verified": True, "checked_at": "2026-07-26"}
+            path.write_text(json.dumps(original), encoding="utf-8")
+            for text, statuses in [
+                (first + "\n" + second, ["VERIFIED", "PENDING_MANUAL"]),
+                (second + "\n" + first, ["PENDING_MANUAL", "VERIFIED"]),
+                (second, ["PENDING_MANUAL"]),
+                (first.replace("10.3969/x", "10.3969/z"), ["PENDING_MANUAL"]),
+                (first + "\n" + first, ["PENDING_MANUAL", "PENDING_MANUAL"]),
+            ]:
+                with self.subTest(text=text), redirect_stderr(io.StringIO()) as stderr:
+                    summary = self._report(d, fetch, "--text", text, "--apply-manual", manual_path)
+                    data = json.loads(pathlib.Path(summary["report_json"]).read_text())
+                    self.assertEqual([item["status"] for item in data["items"]], statuses)
+                    if "VERIFIED" not in statuses:
+                        self.assertIn("无法唯一匹配", stderr.getvalue())
+            original["items"][0]["manual_result"]["verified"] = "false"
+            path.write_text(json.dumps(original), encoding="utf-8")
+            summary = self._report(d, fetch, "--text", first, "--apply-manual", manual_path)
+            self.assertEqual(summary["by_status"], {"PENDING_MANUAL": 1})
+
+    def _report(self, directory, fetch, *options):
+        args = verify._parse_args(["--out-dir", directory, *options])
+        with redirect_stdout(io.StringIO()) as stdout:
+            self.assertEqual(verify.run(args, fetch=fetch), 0)
+        return json.loads(stdout.getvalue())
+
+    def test_same_minute_keeps_independent_reports(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(verify, "datetime") as clock:
+            clock.now.return_value = datetime(2026, 11, 30, 10, 10)
+            first = self._report(d, _fake_fetch({}), "--doi", "10.3969/x")
+            report_keys = ("report_json", "report_md", "report_html")
+            original = {key: pathlib.Path(first[key]).read_bytes() for key in report_keys}
+            second = self._report(d, _fake_fetch({}), "--doi", "10.3969/y")
+            for key in report_keys:
+                self.assertNotEqual(first[key], second[key])
+                self.assertEqual(pathlib.Path(first[key]).read_bytes(), original[key])
+                self.assertTrue(pathlib.Path(second[key]).is_file())
+
+    def test_checkpoints_are_stable_per_input_and_mode(self):
+        with tempfile.TemporaryDirectory() as d:
+            calls = []
+
+            def interrupted(refs, *, state_path, **kwargs):
+                calls.append(state_path)
+                state_path.write_text("interrupted")
+                raise InterruptedError
+
+            with patch.object(verify, "datetime") as clock:
+                clock.now.return_value = datetime(2026, 11, 30, 10, 10)
+                with self.assertRaises(InterruptedError):
+                    self._report(d, interrupted, "--doi", "10.3969/x")
+
+                def complete(refs, *, state_path, **kwargs):
+                    calls.append(state_path)
+                    return _fake_fetch({})()
+
+                clock.now.return_value = datetime(2026, 11, 30, 10, 11)
+                self._report(d, complete, "--doi", "10.3969/y")
+                self._report(d, complete, "--doi", "10.3969/x", "--no-cache")
+                self.assertTrue(calls[0].is_file())
+                self._report(d, complete, "--doi", "10.3969/x")
+            self.assertEqual(len(set(calls)), 3)
+            self.assertEqual(calls[0], calls[-1])
+            self.assertFalse(calls[0].exists())
+
+    def test_adopts_legacy_checkpoint_only_for_same_citation(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = pathlib.Path(d)
+            ref = Ref(**verify.parse_refs.parse_single("10.3969/x").to_ref_dict())
+            evidence = Evidence(ref_id=ref.id, input=ref)
+            old = out / "verify-20261130-1010.progress.json"
+            engine = BatchEngine(verify.Registry.load(), state_path=old)
+            engine._save_state([ref], {ref.id: evidence}, {ref.id})
+            with verify._checkpoint(out, [ref], fresh=True) as fresh:
+                self.assertFalse(fresh.exists())
+            with verify._checkpoint(out, [ref], fresh=False) as migrated:
+                self.assertTrue(migrated.exists())
+                self.assertFalse(old.exists())
+                with self.assertRaises(BlockingIOError):
+                    with verify._checkpoint(out, [ref], fresh=False):
+                        self.fail("Two processes must not own the same checkpoint")
 
     def test_no_input_returns_error(self):
         args = verify._parse_args([])

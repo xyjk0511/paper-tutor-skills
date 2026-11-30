@@ -58,7 +58,7 @@ Paper-Tutor-Skills 把 AI 定位为**导师与教练**，而不是研究任务�
 ```text
 帮我安装或更新 Paper-Tutor-Skills：
 1. 克隆 https://github.com/cabbage2000-lab/paper-tutor-skills 到临时目录。
-2. 在仓库根运行 python3 scripts/install_skills.py --target ~/.codex/skills --dry-run 查看计划。
+2. 在临时克隆的仓库根运行 python3 scripts/install_skills.py --target ~/.codex/skills --dry-run，核对输出的 Target 是否是要安装的位置。
 3. 运行同一命令去掉 --dry-run 完成安装。
 4. 告诉我安装路径、备份路径和五个公开入口，然后清理临时克隆目录。
 不要清空目标 skills 目录，不要只复制五个入口文件夹，内部流程与 _shared 都是必需依赖。
@@ -69,6 +69,8 @@ Paper-Tutor-Skills 把 AI 定位为**导师与教练**，而不是研究任务�
 | Claude Code | `~/.claude/skills/` | `.claude/skills/` |
 | Codex | `~/.codex/skills/` | `.codex/skills/` |
 | WorkBuddy | `~/.workbuddy/skills/` | `.codebuddy/skills/` |
+
+表中的项目级路径以你的**研究项目根目录**为基准。从临时克隆运行安装器时，传入研究项目中的绝对路径。以 Codex 为例，预览命令为 `python3 scripts/install_skills.py --target "/绝对路径/你的研究项目/.codex/skills" --dry-run`，确认 `Target` 后去掉 `--dry-run` 完成安装。
 
 安装器整体复制 `skills/` 下的目录：只有 5 个 paper-* 目录含 `SKILL.md`，其余目录是内部流程和共享资源。升级时先检查本套件归属，将被替换的旧目录移到宿主配置目录下的 `.paper-tutor-backups/` 保存，然后安装新包；其他来源的技能保留，同名来源冲突会在写入前报错。备份路径会打印出来。
 

@@ -22,7 +22,7 @@ python3 -m pytest tests/ -q --ignore=tests/datasources/smoke_real_api.py
 python3 -m pytest tests/paper-verify -q
 
 # 真实 API 冒烟（打 Crossref / OpenAlex 等真实端点，有网络与配额依赖，按需手工跑）
-python3 -m pytest tests/datasources/smoke_real_api.py -q
+python3 tests/datasources/smoke_real_api.py
 
 # 成套安装/升级；先预览，再备份并替换本套件的旧目录
 python3 scripts/install_skills.py --target <skills目录> --dry-run
@@ -31,6 +31,8 @@ python3 scripts/validate_commands.py
 ```
 
 本机无 `python` 别名，一律用 `python3`；若环境装了 pytest-asyncio 须补 `-p no:asyncio`。CI 配置见 [`.github/workflows/tests.yml`](.github/workflows/tests.yml)（push / PR 触发，只跑 pytest，无覆盖率门与 lint 门）。
+
+联网冒烟脚本会逐源打印探测结果，有失败项目时返回非零退出码。
 
 ## 架构
 
@@ -59,7 +61,7 @@ skills/
 
 `_shared/` 的准入规则：**至少两个入口或内部流程使用**的资源才进来，单 skill 专用的留在自己的 `scripts/` / `references/`。
 
-数据源层已接入 arXiv、OpenAlex、Semantic Scholar、Crossref、PubMed、ERIC，DOI 按注册机构分流（Crossref / DataCite / ISTIC；ISTIC 即中文 DOI，径直落「待人工核对」）。
+数据源层已接入 arXiv、OpenAlex、Semantic Scholar、Crossref、PubMed、ERIC。DOI 按注册机构分流。ISTIC 和 CNKI 先走 `doi_meta` 获取题录，命中后走常规核验，未取得题录时转「待人工核对」。[数据源路由](skills/_shared/paper_shared/datasources/routing.py) · [六态判定](skills/paper-verify/scripts/judge.py)
 
 其余目录：`tests/` 与 skills 平行（每个 skill 一个子目录 + `fixtures/` 共享语料）；`evals/` 放裸模型对比记录；`scripts/` 放仓库级工具（发布说明提取、五入口校验、成套安装升级）；对外文档包括 `docs/prd/`、`docs/examples/` 与 `docs/command-consolidation.md`。
 
@@ -109,12 +111,12 @@ Skillhub（skillhub.cn）是国内的 skill 社区，与前三个宿主的核心
 
 ### 发版
 
-**开版本骨架**（`chore: 开 x.y.z 版本骨架`）：把 `CHANGELOG.md` 的段落标题定为 `## [x.y.z] — 待定`，段落里放一块含 `RELEASE-BLOCKER` 哨兵的 HTML 注释，并同步下面第 2 步的九处版本号。骨架期一路往段落里累加条目，CI 照常绿。
+**开版本骨架**（`chore: 开 x.y.z 版本骨架`）：把 `CHANGELOG.md` 的段落标题定为 `## [x.y.z] — 待定`，段落里放一块含 `RELEASE-BLOCKER` 哨兵的 HTML 注释，并按下文第 2 步同步版本。骨架期可继续累加条目。
 
 **发版**：
 
-1. **收口 CHANGELOG 段落**——写摘要句（一句话说清本版让使用者多了什么能力，或哪个旧能力真的能用了）、**删掉 `RELEASE-BLOCKER` 哨兵注释块**、清掉段落里其余 HTML 注释、标题日期改为实际发版日。这四件事漏了哪样，[`extract_changelog_notes.py`](scripts/extract_changelog_notes.py) 都会让发布流程直接失败——**宁可不发，也不发空白或占位的 Release**（0.1.5 那次骨架一路留到打 tag 前，靠人肉复核才拦住，这道检查是那次的产物）。检查有意只在发版时刻生效、不做成 pytest：骨架在开发期是合法状态，长红的 CI 会让人对红灯脱敏。守卫见 [`tests/test_release_notes.py`](tests/test_release_notes.py)；
-2. 同步 `.claude-plugin/` 两份清单、`.codex-plugin/plugin.json`、`skills/_shared/VERSION` 的 `version`，以及两个根 README 的三处版本号（badge / 简介段 / 快速开始段；[`tests/test_plugin_manifest.py`](tests/test_plugin_manifest.py) 守着处处一致）。**README 是最容易漏的一处**——它曾停在 v0.1.2 漂过三个版本；
+1. **收口 CHANGELOG 段落**。写一句版本摘要并填实际发版日，人工核对这两处。删除 `RELEASE-BLOCKER` 和其余 HTML 注释。发版时 [提取脚本](scripts/extract_changelog_notes.py) 会拦截缺失或空白的版本段以及残留注释。
+2. **同步版本**。更新 `.claude-plugin/` 两份清单、`.codex-plugin/plugin.json`、`skills/_shared/VERSION`、两份根 README 的版本展示，以及五个入口 `skills/paper-{help,research,write,check,submit}/SKILL.md` 的 frontmatter `version`。在打 tag 前运行 `python3 -m pytest tests/test_plugin_manifest.py tests/test_manifest_consistency.py tests/test_workbuddy_package.py tests/test_workbuddy_expert.py -q`，确认两个 WorkBuddy 打包入口均接受这一版本。
 3. 合入 main 后 `git tag -a vx.y.z -m "..." && git push origin vx.y.z`；
 4. [`release.yml`](.github/workflows/release.yml) 自动跑测试并创建 Release。测试不过则不发布。
 
@@ -134,7 +136,7 @@ Skillhub（skillhub.cn）是国内的 skill 社区，与前三个宿主的核心
 
 1. **公开入口与内部能力分层登记**——`commands.yaml` 只登记最多五个公开入口；`workflows.yaml` 登记能力及状态、路由、产物目录和稳定留痕 ID。新增能力须归入一个现有入口，并同步相关文档与测试。
 2. **只有公开入口放 SKILL.md**——frontmatter name = slug = 目录名。原能力正文使用 WORKFLOW.md，不带 frontmatter；脚本与资源目录保持稳定。共用流程由 workflows.yaml 的 workflow/builtin_in 表达，不注册新的命令或旧别名。
-3. **跨宿主中立**——核心路径只依赖通用 agent skills 标准：SKILL.md frontmatter + `references/` 分层加载 + 标准库脚本。宿主专有能力（结构化提问工具、hooks、子 agent 编排、斜杠命令语法）只能作**可选增强**，且必须写明纯文本降级路径，工具不可用或用户拒绝时行为一致——先例见 [`paper-init`](skills/paper-init/WORKFLOW.md) 与 [`paper-help`](skills/paper-help/WORKFLOW.md) 的提问路径。目标宿主：Claude Code / Codex / WorkBuddy，验证项见 [`tests/跨宿主验证清单.md`](tests/跨宿主验证清单.md)。
+3. **跨宿主中立**——核心路径只依赖通用 agent skills 标准：SKILL.md frontmatter + `references/` 分层加载 + 标准库脚本。宿主专有能力（结构化提问工具、hooks、子 agent 编排、斜杠命令语法）只能作**可选增强**，且必须写明纯文本降级路径，工具不可用或用户拒绝时行为一致——先例见 [`paper-init`](skills/paper-init/WORKFLOW.md) 与 [`paper-help`](skills/paper-help/WORKFLOW.md) 的提问路径。目标宿主：Claude Code / Codex / WorkBuddy，验证项见 [`tests/跨宿主验证清单.md`](tests/跨宿主验证清单.md#当前版本验收)。
 4. **核验类 skill 的降级必须明标**（代码层红线）——API 失败时显式标注「未核验」「待人工核对」，绝不静默用模型记忆顶替。偷偷编造会让使用者学错，这条不接受权衡。
 5. **`.paper/` 与 `project.paper.yaml` 绝不写进 `.gitignore`**——指 `paper-init` 为用户研究项目生成的 `.gitignore`。`.paper/` 是人机分工的过程证据，只能在使用当时留下、事后无法重构；`project.paper.yaml` 是后续全体命令的长期记忆。
 6. **跨 skill 共享约定不重复定义**——下列概念的权威定义在 `_shared/references/`，自己的 SKILL.md 里引用即可，不要重述、也不要列举同辈 skill 的名字（否则每加一个 skill 要改 N 处）：[四层内容标注](skills/_shared/references/四层内容标注.md)（👤/📋/🪞/❓）、[学科三梯队](skills/_shared/references/学科三梯队.md)、[留痕契约](skills/_shared/references/留痕契约.md)、[报告组件库](skills/_shared/references/报告组件库.md)。

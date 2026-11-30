@@ -95,10 +95,19 @@ def make_payload(root: Path, resources: list[Path], revision: str) -> dict[str, 
     return payload
 
 
-def render_skill(metadata: dict) -> bytes:
+def skill_metadata(original: dict, name: str, catalog: dict, version: str, author: str) -> dict:
+    if original["name"] != name or original["version"] != version:
+        raise ValueError(f"Skill identity/version mismatch: {name}")
+    metadata = {"name": name, "display_name": original["displayName"],
+                "description": original["description"], **catalog[name],
+                "version": version, "author": author}
     for key in REQUIRED:
         if not isinstance(metadata.get(key), str) or not metadata[key].strip():
-            raise ValueError(f"Missing required WorkBuddy field: {key}")
+            raise ValueError(f"Missing required WorkBuddy field: {name}.{key}")
+    return metadata
+
+
+def render_skill(metadata: dict) -> bytes:
     # JSON strings and arrays are valid YAML and safely quote colons/newlines.
     header = "\n".join(f"{key}: {json.dumps(value, ensure_ascii=False)}"
                        for key, value in metadata.items())
@@ -154,14 +163,12 @@ def build(output: Path, root: Path = ROOT) -> dict:
     payload = make_payload(root, tracked_resources(root), revision)
     manifest = {"version": version, "source_commit": revision,
                 "upload_status": "not_uploaded", "packages": []}
-    output.mkdir(parents=True, exist_ok=True)
+    entries = {}
     for name in sorted(public):
         original, _ = split_skill((root / "skills" / name / "SKILL.md").read_text(encoding="utf-8"))
-        if original["version"] != version:
-            raise ValueError(f"Version mismatch: {name}")
-        metadata = {"name": name, "display_name": original["displayName"],
-                    "description": original["description"], **catalog[name],
-                    "version": version, "author": plugin["author"]["name"]}
+        entries[name] = skill_metadata(original, name, catalog, version, plugin["author"]["name"])
+    output.mkdir(parents=True, exist_ok=True)
+    for name, metadata in entries.items():
         files = {**payload, "SKILL.md": render_skill(metadata)}
         archive = output / f"{name}-{version}.zip"
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
